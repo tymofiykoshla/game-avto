@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Без ДТП — гра про водіння</title>
-<meta name="claude:search" content="Браузерна гра-перегони з видом зверху. Гравець кермує машиною в потоці на чотирисмуговій дорозі, газує, гальмує й уникає аварій. Керування клавіатурою або кнопками на екрані.">
+<meta name="claude:search" content="Браузерна 3D-подібна гра-перегони з видом від першої або третьої особи. Гравець кермує машиною в потоці на чотирисмуговій дорозі, газує, гальмує й уникає аварій. Керування клавіатурою або кнопками на екрані.">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:#14181f;color:#fff;font:16px system-ui,sans-serif;height:100vh;height:100dvh;display:flex;flex-direction:column;align-items:center;gap:8px;padding:8px;overflow:hidden;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
@@ -15,7 +15,17 @@ canvas{max-width:100%;max-height:100%;aspect-ratio:4/7;border-radius:14px;backgr
 .card h1{font-size:30px;margin-bottom:10px}
 .card p{color:#c3cad6;line-height:1.45;margin-bottom:12px}
 button{font:inherit;font-weight:700;border:0;border-radius:12px;cursor:pointer;touch-action:none}
+#name{display:block;width:100%;margin-bottom:12px;padding:10px;border-radius:10px;border:1px solid #ffffff44;background:#14181f;color:#fff;font:inherit;text-align:center;user-select:text;-webkit-user-select:text}
 #go{background:#ffcc33;color:#1b1b1b;padding:12px 30px;font-size:18px}
+#bar{display:flex;gap:8px;width:100%;max-width:440px}
+#bar button{flex:1;height:44px;font-size:14px;background:#3b6fd4;color:#fff}
+#bar #top{background:#8a5cd6}
+#board{position:fixed;inset:0;z-index:2;background:#000b;display:none;align-items:center;justify-content:center;padding:16px}
+#board .card{width:100%;max-width:360px;max-height:100%;overflow:auto}
+#board table{width:100%;border-collapse:collapse;margin:10px 0 16px;font-variant-numeric:tabular-nums}
+#board th,#board td{padding:6px 4px;border-bottom:1px solid #ffffff22;text-align:right}
+#board tr.new{color:#ffcc33;font-weight:700}
+#close{background:#ffcc33;color:#1b1b1b;padding:10px 26px}
 #pad{display:grid;grid-template-columns:repeat(4,1fr) .7fr;gap:8px;width:100%;max-width:440px}
 #pad button{background:#2c3442;color:#fff;height:58px;font-size:22px}
 #pad button.on{background:#ffcc33;color:#1b1b1b}
@@ -27,10 +37,12 @@ button{font:inherit;font-weight:700;border:0;border-radius:12px;cursor:pointer;t
   <div id="menu"><div class="card">
     <h1 id="title">🚗 Без ДТП</h1>
     <p id="text">Їдьте якомога далі й ні в кого не вріжтесь.<br>Дві ліві смуги зустрічні: там небезпечно, зате очки <b>×2</b>.</p>
-    <p>← → кермо · ↑ газ · ↓ гальмо · P пауза<br>На телефоні: кнопки внизу.</p>
+    <p>← → кермо · ↑ газ · ↓ гальмо · V вид · P пауза<br>На телефоні: кнопки внизу.</p>
+    <input id="name" maxlength="16" placeholder="Ваше ім'я" aria-label="Ваше ім'я" autocomplete="nickname">
     <button id="go">Поїхали!</button>
   </div></div>
 </div>
+<div id="bar"><button id="view"></button><button id="top">🏆 Таблиця рекордів</button></div>
 <div id="pad">
   <button data-k="left" aria-label="Ліворуч">◀</button>
   <button data-k="right" aria-label="Праворуч">▶</button>
@@ -38,6 +50,7 @@ button{font:inherit;font-weight:700;border:0;border-radius:12px;cursor:pointer;t
   <button data-k="up" aria-label="Газ">⚡</button>
   <button id="pause" aria-label="Пауза">⏸</button>
 </div>
+<div id="board"><div class="card"><h2>🏆 Таблиця рекордів</h2><div id="rows"></div><button id="close">Закрити</button></div></div>
 <script>
 const W=400,H=700,ROAD=40,LANE=80,CW=44,CH=80,PY=560,K=2.6;
 const cv=document.getElementById('c'),g=cv.getContext('2d');
@@ -45,16 +58,33 @@ const $=id=>document.getElementById(id);
 const keys={},COLORS=['#4aa3ff','#59c36a','#b77bff','#ff9340','#e8e8e8','#35c9c3'];
 const laneX=i=>ROAD+LANE*i+LANE/2;
 let best=0;try{best=+localStorage.getItem('noCrashBest')||0}catch(e){}
+let records=[],lastRec=null;
+try{records=JSON.parse(localStorage.getItem('noCrashTop'))||[]}catch(e){}
+if(!records.length&&best)records=[{s:best}];
+function addRecord(s){
+  lastRec=null;if(s<1)return;
+  lastRec={n:$('name').value.trim()||'Гравець',s,km:+dist.toFixed(2),d:new Date().toLocaleDateString('uk-UA')};
+  records=[...records,lastRec].sort((a,b)=>b.s-a.s).slice(0,10);
+  try{localStorage.setItem('noCrashTop',JSON.stringify(records))}catch(e){}
+}
+const esc=t=>String(t).replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
+function openBoard(){
+  if(state==='play')togglePause();
+  $('rows').innerHTML=records.length?'<table><tr><th>№</th><th>Гравець</th><th>Очки</th><th>км</th><th>Дата</th></tr>'+records.map((r,i)=>`<tr class="${r===lastRec?'new':''}"><td>${['🥇','🥈','🥉'][i]||i+1}</td><td>${esc(r.n||'Гравець')}</td><td>${r.s}</td><td>${r.km??'—'}</td><td>${r.d??'—'}</td></tr>`).join('')+'</table>':'<p style="margin-top:10px">Поки що порожньо. Зіграйте перший заїзд!</p>';
+  $('board').style.display='flex';
+}
+function closeBoard(){$('board').style.display='none'}
 let state='menu',p,cars,score,dist,time,spawnT,scroll,msg,msgT,shake;
 
 function reset(){
   p={x:laneX(2),v:80};cars=[];score=0;dist=0;time=0;spawnT=0;scroll=0;msg='';msgT=0;shake=0;
+  for(const[lane,y]of[[3,120],[0,-300],[2,-200]])cars.push({lane,x:laneX(lane),y,on:lane<2,v:60,cruise:60,color:COLORS[lane],turn:false,to:null,wait:0,passed:false});
 }
 function spawn(){
   const lane=Math.floor(Math.random()*4),on=lane<2;
   const slow=on?false:p.v<60&&Math.random()<.5;
   // повільний гравець: машини можуть під'їжджати ззаду
-  const y=slow?H+CH:-CH;
+  const y=slow?H+CH:on?-800:-450;
   if(cars.some(c=>c.lane===lane&&Math.abs(c.y-y)<CH*2.6))return;
   // завжди лишаємо вільний проїзд
   const busy=new Set(cars.filter(c=>Math.abs(c.y-y)<CH*2.4).map(c=>c.lane));busy.add(lane);
@@ -71,7 +101,7 @@ function update(dt){
   const dir=(keys.right?1:0)-(keys.left?1:0);
   p.x+=dir*230*dt;
   if(p.x<ROAD+CW/2||p.x>W-ROAD-CW/2)return crash('Ви врізалися у відбійник.');
-  scroll=(scroll+p.v*K*dt)%80;
+  scroll=(scroll+p.v*K*dt)%160;
   const oncoming=p.x<W/2;
   dist+=p.v/3600*dt*5;
   score+=p.v*dt*(oncoming?.2:.1);
@@ -103,55 +133,107 @@ function update(dt){
       if(dx<CW+20){const b=c.on?100:50;score+=b;msg='Впритул! +'+b;msgT=1}
     }
   }
-  cars=cars.filter(c=>c.y>-CH*3&&c.y<H+CH*3);
+  cars=cars.filter(c=>c.y>-900&&c.y<H+CH*3);
   msgT-=dt;
 }
 function crash(why){
   state='over';shake=.4;
   const s=Math.floor(score),rec=s>best;
+  addRecord(s);
   if(rec){best=s;try{localStorage.setItem('noCrashBest',s)}catch(e){}}
   show('💥 ДТП!',`${why}<br><br>Очки: <b>${s}</b>${rec?' — новий рекорд!':''}<br>Відстань: ${dist.toFixed(2)} км<br>Рекорд: ${best}`,'Спробувати ще');
 }
 function show(t,text,btn){$('title').textContent=t;$('text').innerHTML=text;$('go').textContent=btn;$('menu').hidden=false;$('menu').style.display='flex'}
 function box(x,y,w,h,r,color){g.fillStyle=color;g.beginPath();g.roundRect(x,y,w,h,r);g.fill()}
-function car(x,y,color,down,blink){
-  g.save();g.translate(x,y);if(down)g.rotate(Math.PI);
-  box(-CW/2+4,-CH/2+6,CW,CH,10,'#0004');
-  for(const sx of[-CW/2-3,CW/2-5])for(const sy of[-28,14])box(sx,sy,8,16,3,'#111');
-  box(-CW/2,-CH/2,CW,CH,11,color);
-  box(-16,-20,32,16,5,'#1d2b3a');box(-16,18,32,10,4,'#1d2b3a');box(-16,-2,32,18,4,'#ffffff30');
-  box(-18,-CH/2+2,10,6,2,'#fff6b0');box(8,-CH/2+2,10,6,2,'#fff6b0');
-  box(-18,CH/2-7,10,5,2,'#d32626');box(8,CH/2-7,10,5,2,'#d32626');
-  if(blink){const s=blink<0?-CW/2-3:CW/2-5;box(s,-CH/2+4,8,9,3,'#ffb000');box(s,CH/2-13,8,9,3,'#ffb000')}
-  g.restore();
+// псевдо-3D: x — впоперек дороги, z — вперед від гравця, h — висота
+let view=3,cam;try{view=+localStorage.getItem('noCrashView')===1?1:3}catch(e){}
+const HOR=270,NEAR=14,FAR=1700;
+function pt(x,z,h){const s=cam.f/Math.max(NEAR,z+cam.back);return[W/2+(x-cam.x)*s,HOR+(cam.h-h)*s]}
+function poly(color,...v){g.fillStyle=color;g.beginPath();v.forEach((q,i)=>g[i?'lineTo':'moveTo'](...pt(...q)));g.closePath();g.fill()}
+function strip(x1,x2,z1,z2,color){
+  z1=Math.max(z1,NEAR-cam.back);if(z2<=z1)return;
+  poly(color,[x1,z1,0],[x2,z1,0],[x2,z2,0],[x1,z2,0]);
+}
+function block(x,w,z1,z2,h1,h2,color){
+  z1=Math.max(z1,NEAR-cam.back);if(z2<=z1)return;
+  const l=x-w/2,r=x+w/2;
+  const side=cam.x<l?l:cam.x>r?r:null;
+  if(side!==null){poly(color,[side,z1,h1],[side,z2,h1],[side,z2,h2],[side,z1,h2]);poly('#0005',[side,z1,h1],[side,z2,h1],[side,z2,h2],[side,z1,h2])}
+  if(cam.h>h2){poly(color,[l,z1,h2],[r,z1,h2],[r,z2,h2],[l,z2,h2]);poly('#fff3',[l,z1,h2],[r,z1,h2],[r,z2,h2],[l,z2,h2])}
+  poly(color,[l,z1,h1],[r,z1,h1],[r,z1,h2],[l,z1,h2]);
+}
+function car(x,z,color,oncoming,blink){
+  if(z+40+cam.back<NEAR*2)return;
+  strip(x-26,x+26,z-42,z+44,'#0005');
+  for(const sx of[-20,20]){block(x+sx,9,z+18,z+34,0,13,'#111');block(x+sx,9,z-34,z-18,0,13,'#111')}
+  block(x,44,z-40,z+40,7,24,color);
+  block(x,36,z-22,z+14,24,39,color);
+  const f=z-22,n=z-40;
+  if(f+cam.back>NEAR)poly('#1d2b3a',[x-15,f,26],[x+15,f,26],[x+15,f,37],[x-15,f,37]);
+  if(n+cam.back>NEAR){
+    const lamp=oncoming?'#fff6b0':'#ff3b30';
+    for(const sx of[-15,15])poly(lamp,[x+sx-5,n,15],[x+sx+5,n,15],[x+sx+5,n,21],[x+sx-5,n,21]);
+    if(blink){const bx=x+blink*19;poly('#ffb000',[bx-5,n,13],[bx+5,n,13],[bx+5,n,23],[bx-5,n,23])}
+  }
+}
+function tree(x,z){
+  if(z+cam.back<60)return;
+  block(x,7,z,z+6,0,24,'#6b4a2b');
+  const s=cam.f/(z+cam.back),[sx,sy]=pt(x,z,44);
+  g.fillStyle='#2b6b33';g.beginPath();g.arc(sx,sy,24*s,0,7);g.fill();
+}
+function cockpit(){
+  poly('#e5383b',[p.x-30,24,12],[p.x+30,24,12],[p.x+22,36,15],[p.x-22,36,15]);
+  box(-10,575,W+20,140,30,'#171a20');
+  g.fillStyle='#232832';g.fillRect(-10,575,W+20,10);
+  for(const x of[0,W-16]){g.fillStyle='#171a20';g.fillRect(x,54,16,530)}
+  g.save();g.translate(W/2,665);g.rotate(((keys.right?1:0)-(keys.left?1:0))*.5);
+  g.strokeStyle='#050608';g.lineWidth=18;g.beginPath();g.arc(0,0,82,0,7);g.stroke();
+  g.lineWidth=12;g.beginPath();g.moveTo(-80,0);g.lineTo(80,0);g.moveTo(0,0);g.lineTo(0,80);g.stroke();
+  box(-24,-16,48,32,12,'#2c3442');g.restore();
+  box(30,610,90,46,10,'#000');g.fillStyle='#7dffa0';g.font='bold 24px system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText(Math.round(p.v),75,634);
 }
 function draw(){
+  cam=view===1?{x:p.x,back:4,h:42,f:300}:{x:p.x*.75+W/2*.25,back:175,h:125,f:330};
   g.save();
   if(shake>0)g.translate((Math.random()-.5)*14,(Math.random()-.5)*14);
-  g.fillStyle='#3f8a46';g.fillRect(-10,-10,W+20,H+20);
-  g.fillStyle='#444a54';g.fillRect(ROAD,-10,LANE*4,H+20);
-  g.fillStyle='#cfd3d9';g.fillRect(ROAD-6,-10,6,H+20);g.fillRect(W-ROAD,-10,6,H+20);
-  g.fillStyle='#fff';
-  for(let y=scroll-80;y<H;y+=80){g.fillRect(ROAD+LANE-3,y,5,40);g.fillRect(ROAD+LANE*3-3,y,5,40)}
-  g.fillStyle='#ffcc33';g.fillRect(W/2-6,-10,4,H+20);g.fillRect(W/2+2,-10,4,H+20);
-  for(let y=(scroll*2)%160-160;y<H;y+=160)for(const x of[17,W-17]){
-    g.fillStyle='#2b6b33';g.beginPath();g.arc(x,y,14,0,7);g.fill();
-  }
+  g.fillStyle='#8ec9f5';g.fillRect(-10,-10,W+20,HOR+10);
+  g.fillStyle='#3f8a46';g.fillRect(-10,HOR,W+20,H-HOR+10);
+  strip(ROAD,W-ROAD,-400,FAR,'#444a54');
+  strip(ROAD-6,ROAD,-400,FAR,'#cfd3d9');strip(W-ROAD,W-ROAD+6,-400,FAR,'#cfd3d9');
+  for(let z=-320-scroll%80;z<900;z+=80){strip(ROAD+LANE-3,ROAD+LANE+2,z,z+40,'#fff');strip(ROAD+LANE*3-3,ROAD+LANE*3+2,z,z+40,'#fff')}
+  strip(W/2-6,W/2-2,-400,FAR,'#ffcc33');strip(W/2+2,W/2+6,-400,FAR,'#ffcc33');
+  const items=[];
+  for(let z=1280-scroll;z>-200;z-=160)for(const x of[ROAD-55,W-ROAD+55])items.push({z,draw:()=>tree(x,z)});
   for(const c of cars){
     const b=c.to!==null&&Math.floor(time*6)%2?Math.sign(laneX(c.to)-c.x):0;
-    car(c.x,c.y,c.color,c.on,b);
+    items.push({z:PY-c.y,draw:()=>car(c.x,PY-c.y,c.color,c.on,b)});
   }
-  car(p.x,PY,'#e5383b',false,0);
-  if(state==='over'){g.font='52px sans-serif';g.textAlign='center';g.fillText('💥',p.x,PY-24)}
+  if(view===3)items.push({z:0,draw:()=>car(p.x,0,'#e5383b',false,0)});
+  items.sort((a,b)=>b.z-a.z).forEach(i=>i.draw());
+  if(view===1)cockpit();
+  if(state==='over'){g.font='64px sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText('💥',W/2,view===1?420:500)}
   g.restore();
+  // попередження про машини збоку та позаду, яких не видно в камеру
+  for(const c of cars){
+    const z=PY-c.y,dx=c.x-p.x;
+    if(z<(view===1?35:-50)&&z>-260&&Math.abs(dx)>20&&Math.abs(dx)<130){
+      const x=dx<0?36:W-36,y=view===1?545:660;
+      box(x-28,y-18,56,36,10,'#ffb000');g.fillStyle='#1b1b1b';g.font='bold 18px system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText(dx<0?'◀ 🚗':'🚗 ▶',x,y);
+    }
+  }
   box(8,8,W-16,46,10,'#000a');
   g.fillStyle='#fff';g.font='bold 18px system-ui';g.textBaseline='middle';
   g.textAlign='left';g.fillText('Очки '+Math.floor(score),20,31);
   g.textAlign='center';g.fillText(Math.round(p.v)+' км/год',W/2,31);
   g.textAlign='right';g.fillText('Рекорд '+best,W-20,31);
-  g.textAlign='center';g.fillStyle='#ffcc33';
+  g.textAlign='center';g.fillStyle='#10233a';
   if(msgT>0)g.fillText(msg,W/2,80);
   else if(state==='play'&&p.x<W/2)g.fillText('Зустрічна смуга ×2',W/2,80);
+}
+function setView(v){
+  view=v;try{localStorage.setItem('noCrashView',v)}catch(e){}
+  $('view').textContent='🎥 Вид: від '+(v===1?'1-ї':'3-ї')+' особи';
 }
 function start(){reset();state='play';$('menu').style.display='none';$('go').blur()}
 function togglePause(){
@@ -160,9 +242,18 @@ function togglePause(){
 }
 $('go').onclick=()=>state==='pause'?togglePause():start();
 $('pause').onclick=togglePause;
+try{$('name').value=localStorage.getItem('noCrashName')||''}catch(e){}
+$('name').oninput=()=>{try{localStorage.setItem('noCrashName',$('name').value)}catch(e){}};
+$('top').onclick=()=>{$('top').blur();openBoard()};
+$('close').onclick=closeBoard;
+$('view').onclick=()=>{setView(view===1?3:1);$('view').blur()};
+setView(view);
 const MAP={ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',ArrowUp:'up',KeyW:'up',ArrowDown:'down',KeyS:'down'};
 addEventListener('keydown',e=>{
+  if($('board').style.display==='flex'){if(['Escape','Enter','Space'].includes(e.code)){e.preventDefault();closeBoard()}return}
+  if(e.target===$('name')){if(e.key==='Enter'&&!e.isComposing){e.preventDefault();$('name').blur();$('go').click()}return}
   if(MAP[e.code]){keys[MAP[e.code]]=true;e.preventDefault()}
+  if(e.code==='KeyV')setView(view===1?3:1);
   if(e.code==='KeyP'||e.code==='Escape')togglePause();
   if((e.code==='Enter'||e.code==='Space')&&state!=='play'){e.preventDefault();$('go').click()}
 });
