@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Без ДТП — гра про водіння</title>
+<meta name="claude:search" content="Браузерна гра-перегони з видом зверху. Гравець кермує машиною в потоці на чотирисмуговій дорозі, газує, гальмує й уникає аварій. Керування клавіатурою або кнопками на екрані.">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#14181f;color:#fff;font:16px system-ui,sans-serif;height:100vh;height:100dvh;display:flex;flex-direction:column;align-items:center;gap:8px;padding:8px;overflow:hidden;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#wrap{position:relative;flex:1;min-height:0;width:100%;display:flex;justify-content:center;align-items:center}
+canvas{max-width:100%;max-height:100%;aspect-ratio:4/7;border-radius:14px;background:#3a3f47}
+#menu{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:16px}
+.card{background:#1f2530f2;border:1px solid #ffffff22;border-radius:18px;padding:22px;text-align:center;max-width:320px}
+.card h1{font-size:30px;margin-bottom:10px}
+.card p{color:#c3cad6;line-height:1.45;margin-bottom:12px}
+button{font:inherit;font-weight:700;border:0;border-radius:12px;cursor:pointer;touch-action:none}
+#go{background:#ffcc33;color:#1b1b1b;padding:12px 30px;font-size:18px}
+#pad{display:grid;grid-template-columns:repeat(4,1fr) .7fr;gap:8px;width:100%;max-width:440px}
+#pad button{background:#2c3442;color:#fff;height:58px;font-size:22px}
+#pad button.on{background:#ffcc33;color:#1b1b1b}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="c" width="400" height="700"></canvas>
+  <div id="menu"><div class="card">
+    <h1 id="title">🚗 Без ДТП</h1>
+    <p id="text">Їдьте якомога далі й ні в кого не вріжтесь.<br>Дві ліві смуги зустрічні: там небезпечно, зате очки <b>×2</b>.</p>
+    <p>← → кермо · ↑ газ · ↓ гальмо · P пауза<br>На телефоні: кнопки внизу.</p>
+    <button id="go">Поїхали!</button>
+  </div></div>
+</div>
+<div id="pad">
+  <button data-k="left" aria-label="Ліворуч">◀</button>
+  <button data-k="right" aria-label="Праворуч">▶</button>
+  <button data-k="down" aria-label="Гальмо">🛑</button>
+  <button data-k="up" aria-label="Газ">⚡</button>
+  <button id="pause" aria-label="Пауза">⏸</button>
+</div>
+<script>
+const W=400,H=700,ROAD=40,LANE=80,CW=44,CH=80,PY=560,K=2.6;
+const cv=document.getElementById('c'),g=cv.getContext('2d');
+const $=id=>document.getElementById(id);
+const keys={},COLORS=['#4aa3ff','#59c36a','#b77bff','#ff9340','#e8e8e8','#35c9c3'];
+const laneX=i=>ROAD+LANE*i+LANE/2;
+let best=0;try{best=+localStorage.getItem('noCrashBest')||0}catch(e){}
+let state='menu',p,cars,score,dist,time,spawnT,scroll,msg,msgT,shake;
+
+function reset(){
+  p={x:laneX(2),v:80};cars=[];score=0;dist=0;time=0;spawnT=0;scroll=0;msg='';msgT=0;shake=0;
+}
+function spawn(){
+  const lane=Math.floor(Math.random()*4),on=lane<2;
+  const slow=on?false:p.v<60&&Math.random()<.5;
+  // повільний гравець: машини можуть під'їжджати ззаду
+  const y=slow?H+CH:-CH;
+  if(cars.some(c=>c.lane===lane&&Math.abs(c.y-y)<CH*2.6))return;
+  // завжди лишаємо вільний проїзд
+  const busy=new Set(cars.filter(c=>Math.abs(c.y-y)<CH*2.4).map(c=>c.lane));busy.add(lane);
+  if(busy.size>2)return;
+  const v=45+Math.random()*30;
+  cars.push({lane,x:laneX(lane),y,on,v,cruise:v,color:COLORS[Math.random()*COLORS.length|0],
+    turn:!on&&time>15&&Math.random()<.2,to:null,wait:0,passed:y>PY});
+}
+function update(dt){
+  time+=dt;
+  const max=Math.min(130+time,200);
+  if(keys.up)p.v+=60*dt;else if(keys.down)p.v-=130*dt;
+  p.v=Math.max(30,Math.min(max,p.v));
+  const dir=(keys.right?1:0)-(keys.left?1:0);
+  p.x+=dir*230*dt;
+  if(p.x<ROAD+CW/2||p.x>W-ROAD-CW/2)return crash('Ви врізалися у відбійник.');
+  scroll=(scroll+p.v*K*dt)%80;
+  const oncoming=p.x<W/2;
+  dist+=p.v/3600*dt*5;
+  score+=p.v*dt*(oncoming?.2:.1);
+  spawnT-=dt;
+  if(spawnT<=0){spawn();spawnT=Math.max(.35,1-time/120)}
+  for(const c of cars){
+    // не в'їжджати в того, хто попереду (зокрема в гравця)
+    let v=c.cruise;
+    if(!c.on){
+      for(const o of cars) if(o!==c&&!o.on&&Math.abs(o.x-c.x)<CW&&o.y<c.y&&c.y-o.y<CH*1.9) v=Math.min(v,o.v);
+      if(Math.abs(p.x-c.x)<CW&&c.y>PY&&c.y-PY<CH*1.9) v=Math.min(v,p.v);
+    }
+    c.v=v;
+    c.y+=(c.on?p.v+c.v:p.v-c.v)*K*dt;
+    // перелаштування з поворотником
+    if(c.turn&&c.to===null&&c.y>40&&c.y<260){
+      const to=c.lane===2?3:2;
+      if(!cars.some(o=>o!==c&&o.lane===to&&Math.abs(o.y-c.y)<CH*2)){c.to=to;c.wait=.9;c.lane=to}
+      c.turn=false;
+    }
+    if(c.to!==null){
+      if(c.wait>0)c.wait-=dt;
+      else{const d=laneX(c.to)-c.x;c.x+=Math.sign(d)*Math.min(Math.abs(d),80*dt);if(Math.abs(d)<1)c.to=null}
+    }
+    const dx=Math.abs(c.x-p.x),dy=Math.abs(c.y-PY);
+    if(dx<CW-6&&dy<CH-8)return crash(c.on?'Лобове зіткнення на зустрічній смузі.':'Зіткнення з іншою машиною.');
+    if(!c.passed&&c.y>PY){
+      c.passed=true;
+      if(dx<CW+20){const b=c.on?100:50;score+=b;msg='Впритул! +'+b;msgT=1}
+    }
+  }
+  cars=cars.filter(c=>c.y>-CH*3&&c.y<H+CH*3);
+  msgT-=dt;
+}
+function crash(why){
+  state='over';shake=.4;
+  const s=Math.floor(score),rec=s>best;
+  if(rec){best=s;try{localStorage.setItem('noCrashBest',s)}catch(e){}}
+  show('💥 ДТП!',`${why}<br><br>Очки: <b>${s}</b>${rec?' — новий рекорд!':''}<br>Відстань: ${dist.toFixed(2)} км<br>Рекорд: ${best}`,'Спробувати ще');
+}
+function show(t,text,btn){$('title').textContent=t;$('text').innerHTML=text;$('go').textContent=btn;$('menu').hidden=false;$('menu').style.display='flex'}
+function box(x,y,w,h,r,color){g.fillStyle=color;g.beginPath();g.roundRect(x,y,w,h,r);g.fill()}
+function car(x,y,color,down,blink){
+  g.save();g.translate(x,y);if(down)g.rotate(Math.PI);
+  box(-CW/2+4,-CH/2+6,CW,CH,10,'#0004');
+  for(const sx of[-CW/2-3,CW/2-5])for(const sy of[-28,14])box(sx,sy,8,16,3,'#111');
+  box(-CW/2,-CH/2,CW,CH,11,color);
+  box(-16,-20,32,16,5,'#1d2b3a');box(-16,18,32,10,4,'#1d2b3a');box(-16,-2,32,18,4,'#ffffff30');
+  box(-18,-CH/2+2,10,6,2,'#fff6b0');box(8,-CH/2+2,10,6,2,'#fff6b0');
+  box(-18,CH/2-7,10,5,2,'#d32626');box(8,CH/2-7,10,5,2,'#d32626');
+  if(blink){const s=blink<0?-CW/2-3:CW/2-5;box(s,-CH/2+4,8,9,3,'#ffb000');box(s,CH/2-13,8,9,3,'#ffb000')}
+  g.restore();
+}
+function draw(){
+  g.save();
+  if(shake>0)g.translate((Math.random()-.5)*14,(Math.random()-.5)*14);
+  g.fillStyle='#3f8a46';g.fillRect(-10,-10,W+20,H+20);
+  g.fillStyle='#444a54';g.fillRect(ROAD,-10,LANE*4,H+20);
+  g.fillStyle='#cfd3d9';g.fillRect(ROAD-6,-10,6,H+20);g.fillRect(W-ROAD,-10,6,H+20);
+  g.fillStyle='#fff';
+  for(let y=scroll-80;y<H;y+=80){g.fillRect(ROAD+LANE-3,y,5,40);g.fillRect(ROAD+LANE*3-3,y,5,40)}
+  g.fillStyle='#ffcc33';g.fillRect(W/2-6,-10,4,H+20);g.fillRect(W/2+2,-10,4,H+20);
+  for(let y=(scroll*2)%160-160;y<H;y+=160)for(const x of[17,W-17]){
+    g.fillStyle='#2b6b33';g.beginPath();g.arc(x,y,14,0,7);g.fill();
+  }
+  for(const c of cars){
+    const b=c.to!==null&&Math.floor(time*6)%2?Math.sign(laneX(c.to)-c.x):0;
+    car(c.x,c.y,c.color,c.on,b);
+  }
+  car(p.x,PY,'#e5383b',false,0);
+  if(state==='over'){g.font='52px sans-serif';g.textAlign='center';g.fillText('💥',p.x,PY-24)}
+  g.restore();
+  box(8,8,W-16,46,10,'#000a');
+  g.fillStyle='#fff';g.font='bold 18px system-ui';g.textBaseline='middle';
+  g.textAlign='left';g.fillText('Очки '+Math.floor(score),20,31);
+  g.textAlign='center';g.fillText(Math.round(p.v)+' км/год',W/2,31);
+  g.textAlign='right';g.fillText('Рекорд '+best,W-20,31);
+  g.textAlign='center';g.fillStyle='#ffcc33';
+  if(msgT>0)g.fillText(msg,W/2,80);
+  else if(state==='play'&&p.x<W/2)g.fillText('Зустрічна смуга ×2',W/2,80);
+}
+function start(){reset();state='play';$('menu').style.display='none';$('go').blur()}
+function togglePause(){
+  if(state==='play'){state='pause';show('⏸ Пауза','Гру зупинено.','Продовжити')}
+  else if(state==='pause'){state='play';$('menu').style.display='none'}
+}
+$('go').onclick=()=>state==='pause'?togglePause():start();
+$('pause').onclick=togglePause;
+const MAP={ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',ArrowUp:'up',KeyW:'up',ArrowDown:'down',KeyS:'down'};
+addEventListener('keydown',e=>{
+  if(MAP[e.code]){keys[MAP[e.code]]=true;e.preventDefault()}
+  if(e.code==='KeyP'||e.code==='Escape')togglePause();
+  if((e.code==='Enter'||e.code==='Space')&&state!=='play'){e.preventDefault();$('go').click()}
+});
+addEventListener('keyup',e=>{if(MAP[e.code])keys[MAP[e.code]]=false});
+for(const b of document.querySelectorAll('[data-k]')){
+  const set=v=>e=>{e.preventDefault();keys[b.dataset.k]=v;b.classList.toggle('on',v)};
+  b.onpointerdown=set(true);b.onpointerup=b.onpointercancel=b.onpointerleave=set(false);
+  b.oncontextmenu=e=>e.preventDefault();
+}
+addEventListener('blur',()=>{for(const k in keys)keys[k]=false;if(state==='play')togglePause()});
+reset();
+let last=performance.now();
+requestAnimationFrame(function loop(now){
+  const dt=Math.min(.033,Math.max(0,(now-last)/1000));last=now;
+  if(state==='play')update(dt);
+  shake-=dt;draw();requestAnimationFrame(loop);
+});
+</script>
+</body>
+</html>
